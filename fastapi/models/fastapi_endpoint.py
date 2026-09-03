@@ -38,7 +38,7 @@ class FastapiEndpoint(models.Model):
         store=True,
         copy=False,
     )
-    app: str = fields.Selection(selection=[], required=True)
+    app: str = fields.Selection(selection=[('ticket_api', "Ticket API")], required=True)
     user_id = fields.Many2one(
         comodel_name="res.users",
         string="User",

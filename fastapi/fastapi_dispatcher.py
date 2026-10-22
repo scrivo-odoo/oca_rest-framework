@@ -72,13 +72,16 @@ class FastApiDispatcher(Dispatcher):
         self.request.params = {}  # dict(self.request.get_http_params(), **args)
         environ = self._get_environ()
         path = environ["PATH_INFO"]
+        endpoint_model = request.env["fastapi.endpoint"].sudo()
+        # Ensure that only one app exists by endpoint's root path
+        root_path = endpoint_model._get_root_path(path) or path
         # TODO store the env into contextvar to be used by the odoo_env
         # depends method
         with ExitStack() as lease:
             app = lease.enter_context(
-                fastapi_app_pool.get_app(env=request.env, root_path=path)
+                fastapi_app_pool.get_app(env=request.env, root_path=root_path)
             )
-            uid = request.env["fastapi.endpoint"].sudo().get_uid(path)
+            uid = endpoint_model.get_uid(root_path)
             with self._manage_odoo_env(uid):
                 pieces = iter(app(environ, self._make_response))
                 # what the iterator holds is let go before the app goes back to the

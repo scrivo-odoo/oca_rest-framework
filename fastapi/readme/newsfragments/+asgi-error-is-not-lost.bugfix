@@ -1,0 +1,3 @@
+Fix the loss of the error of an application between the thread of the event loop and the thread of the request.
+
+When an application failed right after it read the body of the request (a body that is not JSON is enough), or after it sent a part of the answer, the WSGI call could end with neither `start_response` nor the exception, and the dispatcher failed on `self.headers` with an `AttributeError`: a 500 that said nothing of what the application had refused, on a few requests in a hundred. The responder of the `ASGIMiddleware` now marks the application as done only after the message of its error is on the queue, and does not leave its loop while a message waits there.

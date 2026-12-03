@@ -7,16 +7,102 @@ This module provides an ASGI middleware for FastAPI applications. The middleware
 is designed to ensure managed the lifecycle of the threads used to as event loop
 for the ASGI application.
 
+It also keeps the error of an application from being lost between the thread of
+the event loop and the thread of the request (see `ASGIResponder`).
+
 """
 
+import asyncio
+import threading
 from collections.abc import Iterable
 
 import a2wsgi
-from a2wsgi.asgi import ASGIResponder
+import a2wsgi.asgi
 from a2wsgi.asgi_typing import ASGIApp
 from a2wsgi.wsgi_typing import Environ, StartResponse
 
 from .pools import event_loop_pool
+
+
+class _MessageQueue(a2wsgi.asgi.SyncEvent):
+    """The place where the thread of the event loop leaves a message for the thread
+    of the request, as `a2wsgi` has it, and that tells whether a message waits in it."""
+
+    def __init__(self):
+        super().__init__()
+        self._waiting = False
+
+    @property
+    def waiting(self) -> bool:
+        return self._waiting
+
+    def set(self, message):
+        self._waiting = True
+        super().set(message)
+
+    def wait(self):
+        message = super().wait()
+        self._waiting = False
+        return message
+
+
+class _AppDone(threading.Event):
+    """The application is done and no message that it left is still waiting to be taken."""
+
+    def __init__(self, queue: _MessageQueue):
+        super().__init__()
+        self._queue = queue
+
+    def is_set(self) -> bool:
+        return super().is_set() and not self._queue.waiting
+
+
+class ASGIResponder(a2wsgi.asgi.ASGIResponder):
+    """`a2wsgi`'s responder, with the error of the application kept from being lost.
+
+    When the application fails, `a2wsgi` marks the application as done at once, while
+    the message that carries the error reaches the queue a moment later, through a
+    task that still waits for the lock of the loop. The thread of the request leaves
+    its loop as soon as it sees the application done, and so it leaves without the
+    message: `start_response` is never called, nothing is raised, and the dispatcher
+    finds no status and no headers. The two halves of the fix:
+
+    * the application is marked as done only after the message of its error is on the
+      queue;
+    * the thread of the request does not leave while a message waits on the queue.
+    """
+
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.sync_event = _MessageQueue()
+        self.asgi_done = _AppDone(self.sync_event)
+
+    def asgi_done_callback(self, future: asyncio.Future) -> None:
+        try:
+            exception = future.exception()
+        except asyncio.CancelledError:
+            exception = None
+        if exception is None:
+            self.asgi_done.set()
+            return
+        task = asyncio.create_task(self.sync_event_set_lock.acquire())
+
+        def deliver(_):
+            try:
+                self.sync_event.set(
+                    {
+                        "type": "a2wsgi.error",
+                        "exception": (
+                            type(exception),
+                            exception,
+                            exception.__traceback__,
+                        ),
+                    }
+                )
+            finally:
+                self.asgi_done.set()
+
+        task.add_done_callback(deliver)
 
 
 class ASGIMiddleware(a2wsgi.ASGIMiddleware):

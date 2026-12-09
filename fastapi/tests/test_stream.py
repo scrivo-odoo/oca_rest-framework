@@ -40,7 +40,7 @@ class TestTheAnswerIsStreamed(HttpCase):
         try:
             tracemalloc.reset_peak()
             url = f"/fastapi_demo/demo/stream?size={size}&chunk={piece}&streamed={str(streamed).lower()}&fail={str(fail).lower()}"
-            response = self.url_open(url, timeout=120, stream=True)
+            response = self.opener.request("GET", self.base_url() + url, timeout=120, stream=True)
             for part in response.iter_content(PIECE):
                 read += len(part)
             _, peak = tracemalloc.get_traced_memory()

@@ -17,9 +17,10 @@ from odoo.http.retrying import MAX_TRIES_ON_CONCURRENCY_FAILURE
 from odoo.addons.base.models.res_partner import ResPartner
 
 from fastapi import APIRouter, Depends, File, HTTPException, Query, status
-from fastapi.responses import JSONResponse
+from fastapi.responses import JSONResponse, StreamingResponse
 
 from ..dependencies import authenticated_partner, fastapi_endpoint, odoo_env
+from ..fastapi_dispatcher import STREAM_HEADER
 from ..models import FastapiEndpoint
 from ..schemas import DemoEndpointAppInfo, DemoExceptionType, DemoUserInfo
 
@@ -142,3 +143,35 @@ class FakeConcurrentUpdateError(SerializationFailure):
     @property
     def pgcode(self):
         return errorcodes.SERIALIZATION_FAILURE
+
+
+@router.get("/demo/stream")
+async def stream(
+    size: Annotated[int, Query(ge=0)],
+    chunk: Annotated[int, Query(gt=0)] = 65536,
+    streamed: bool = False,
+    fail: bool = False,
+) -> StreamingResponse:
+    """Answer with `size` bytes, a piece of `chunk` bytes at a time.
+
+    With `streamed` the answer asks the dispatcher to send it piece by piece instead of
+    gathering it first. With `fail` the route raises before it has sent a piece.
+
+    This method is used in the test suite to check that an answer made of many
+    pieces reaches the client piece by piece and is not gathered first.
+    """
+
+    async def pieces():
+        if fail:
+            raise NotImplementedError("the route fails before its first piece")
+        left = size
+        while left:
+            piece = min(chunk, left)
+            yield b"x" * piece
+            left -= piece
+
+    return StreamingResponse(
+        pieces(),
+        media_type="application/octet-stream",
+        headers={STREAM_HEADER: "1"} if streamed else None,
+    )

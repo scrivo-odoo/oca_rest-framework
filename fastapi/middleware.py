@@ -77,6 +77,24 @@ class ASGIResponder(a2wsgi.asgi.ASGIResponder):
         self.sync_event = _MessageQueue()
         self.asgi_done = _AppDone(self.sync_event)
 
+    async def start_asgi_app(self, environ: Environ) -> asyncio.Task:
+        self.asgi_task = await super().start_asgi_app(environ)
+        return self.asgi_task
+
+    def __call__(
+        self, environ: Environ, start_response: StartResponse
+    ) -> Iterable[bytes]:
+        """`a2wsgi`'s call, with the app told to stop when the caller stops reading: a
+        caller that closes the iterator before the app is done (the client went away in the
+        middle of an answer) would leave the app waiting for the next turn of a loop that
+        never comes."""
+        self.asgi_task = None
+        try:
+            yield from super().__call__(environ, start_response)
+        finally:
+            if self.asgi_task is not None:
+                self.loop.call_soon_threadsafe(self.asgi_task.cancel)
+
     def asgi_done_callback(self, future: asyncio.Future) -> None:
         try:
             exception = future.exception()

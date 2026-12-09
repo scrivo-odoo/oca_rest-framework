@@ -1,7 +1,7 @@
 # Copyright 2022 ACSONE SA/NV
 # License LGPL-3.0 or later (http://www.gnu.org/licenses/LGPL).
 
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager
 from io import BytesIO
 
 from odoo.http import request
@@ -14,6 +14,37 @@ from .pools import fastapi_app_pool
 
 #: A route whose answer is to be sent piece by piece, and not gathered first, puts this header (any value) on its response. The dispatcher takes the header off before the answer goes out.
 STREAM_HEADER = "X-Fastapi-Stream"
+
+
+class _StreamedAnswer:
+    """The body of an answer that is sent piece by piece, after `dispatch` has returned.
+
+    It holds what the pieces still need until the last one is sent or the server closes the answer (the client went away): the iterator of the app and the lease of the app from the pool.
+    """
+
+    def __init__(self, first, rest, lease):
+        self._pieces = [first] if first is not None else []
+        self._rest = rest
+        self._lease = lease
+
+    def __iter__(self):
+        return self
+
+    def __next__(self):
+        if self._pieces:
+            return self._pieces.pop()
+        try:
+            return next(self._rest)
+        except BaseException:
+            self.close()
+            raise
+
+    def close(self):
+        rest, self._rest = self._rest, iter(())
+        try:
+            getattr(rest, "close", lambda: None)()
+        finally:
+            self._lease.close()
 
 
 class FastApiDispatcher(Dispatcher):
@@ -35,17 +66,49 @@ class FastApiDispatcher(Dispatcher):
         path = environ["PATH_INFO"]
         # TODO store the env into contextvar to be used by the odoo_env
         # depends method
-        with fastapi_app_pool.get_app(env=request.env, root_path=path) as app:
+        with ExitStack() as lease:
+            app = lease.enter_context(
+                fastapi_app_pool.get_app(env=request.env, root_path=path)
+            )
             uid = request.env["fastapi.endpoint"].sudo().get_uid(path)
-            data = BytesIO()
             with self._manage_odoo_env(uid):
-                for r in app(environ, self._make_response):
+                pieces = iter(app(environ, self._make_response))
+                # the handler of the route has run once the first piece is here, and the
+                # status and the headers are known
+                first = next(pieces, None)
+                if self.inner_exception is None and self._is_streamed():
+                    return self._stream_response(first, pieces, lease)
+                data = BytesIO()
+                if first is not None:
+                    data.write(first)
+                for r in pieces:
                     data.write(r)
                 if self.inner_exception:
                     raise self.inner_exception
                 return self.request.make_response(
                     data.getvalue(), headers=self.headers, status=self.status
                 )
+
+    def _is_streamed(self):
+        return any(name.lower() == STREAM_HEADER.lower() for name, _ in self.headers)
+
+    def _stream_response(self, first, pieces, lease):
+        """Answer with the pieces as the app makes them. What the pieces need after this
+        method has returned (the app of the pool, the iterator) goes with the body, and is
+        let go when the last piece is sent or the server closes the answer. Odoo commits and
+        closes the cursor of the request when `dispatch` returns: the pieces that are still
+        to come cannot use the ORM."""
+        headers = [
+            (name, value)
+            for name, value in self.headers
+            if name.lower() != STREAM_HEADER.lower()
+        ]
+        held = ExitStack()
+        response = self.request.make_response(
+            _StreamedAnswer(first, pieces, held), headers=headers, status=self.status
+        )
+        held.push(lease.pop_all())
+        return response
 
     def handle_error(self, exc):
         headers = getattr(exc, "headers", None)

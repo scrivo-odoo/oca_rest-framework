@@ -10,6 +10,7 @@ The two halves of the race are put in order by a pause, not by luck: the app fai
 comes late), or the app fails and its message is on the queue before the thread of the request looks at it (the thread of the request comes late).
 """
 
+import asyncio
 import io
 import threading
 import time
@@ -131,6 +132,32 @@ async def answers(scope, receive, send):
     await receive()
     await send({"type": "http.response.start", "status": 200, "headers": []})
     await send({"type": "http.response.body", "body": b"ok", "more_body": False})
+
+
+def says_without_end(stopped):
+    """An app that has more to say whenever it is allowed to say it, and sets `stopped` when it is told to stop."""
+
+    async def app(scope, receive, send):
+        await receive()
+        await send({"type": "http.response.start", "status": 200, "headers": []})
+        try:
+            while True:
+                await send({"type": "http.response.body", "body": b"x", "more_body": True})
+        except asyncio.CancelledError:
+            stopped.set()
+            raise
+
+    return app
+
+
+@tagged("post_install", "-at_install")
+class TestTheAppStopsWhenTheCallerStopsReading(BaseCase):
+    def test_an_app_that_has_more_to_say_is_stopped_when_the_caller_closes_the_answer_after_a_piece(self):
+        stopped = threading.Event()
+        answer = ASGIMiddleware(says_without_end(stopped))(environ(), lambda *args: None)
+        self.assertEqual(next(answer), b"x")
+        answer.close()
+        self.assertTrue(stopped.wait(TIME_BOX), "the app was left waiting for a caller that is gone")
 
 
 @tagged("post_install", "-at_install")

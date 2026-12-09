@@ -12,6 +12,10 @@ from .error_handlers import convert_exception_to_status_body
 from .pools import fastapi_app_pool
 
 
+#: A route whose answer is to be sent piece by piece, and not gathered first, puts this header (any value) on its response. The dispatcher takes the header off before the answer goes out.
+STREAM_HEADER = "X-Fastapi-Stream"
+
+
 class FastApiDispatcher(Dispatcher):
     routing_type = "fastapi"
 

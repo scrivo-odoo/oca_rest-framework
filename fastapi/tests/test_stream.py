@@ -1,6 +1,6 @@
 # Copyright 2026 Scrivo
 # License LGPL-3.0 or later (http://www.gnu.org/licenses/LGPL).
-"""An answer made of many pieces reaches the client piece by piece, and the worker does not hold it whole.
+"""A route that asks for it has its answer sent piece by piece, and the worker does not hold the answer whole; a route that does not ask is answered as it always was.
 
 What a probe expects comes from what a person who downloads a file sees, and not from the code under test: the bytes arrive, whole and in order, with the status and the type the app gave,
 and the memory that the worker holds while it sends them is about a piece and not about the file. The size of the file and the size of a piece are the input; the measure is the peak of
@@ -12,6 +12,8 @@ import tracemalloc
 import unittest
 
 from odoo.tests.common import HttpCase, tagged
+
+from ..fastapi_dispatcher import STREAM_HEADER
 
 #: The size of the answer; the answer held whole costs at least this much, and a copy of it costs again as much.
 SIZE = 64 * 1024 * 1024
@@ -31,13 +33,14 @@ class TestTheAnswerIsStreamed(HttpCase):
         cls.demo = cls.env.ref("fastapi.fastapi_endpoint_demo")
         cls.demo._handle_registry_sync()
 
-    def download(self, size, piece=PIECE):
+    def download(self, size, *, streamed, piece=PIECE, fail=False):
         """Read the answer piece by piece, keep nothing; give the answer, the number of bytes read and the peak of the memory Python allocated meanwhile."""
         read = 0
         tracemalloc.start()
         try:
             tracemalloc.reset_peak()
-            response = self.url_open(f"/fastapi_demo/demo/stream?size={size}&chunk={piece}", timeout=120, stream=True)
+            url = f"/fastapi_demo/demo/stream?size={size}&chunk={piece}&streamed={str(streamed).lower()}&fail={str(fail).lower()}"
+            response = self.url_open(url, timeout=120, stream=True)
             for part in response.iter_content(PIECE):
                 read += len(part)
             _, peak = tracemalloc.get_traced_memory()
@@ -45,19 +48,34 @@ class TestTheAnswerIsStreamed(HttpCase):
             tracemalloc.stop()
         return response, read, peak
 
-    def test_a_large_answer_does_not_sit_whole_in_the_memory_of_the_worker(self):
-        response, read, peak = self.download(SIZE)
+    def test_a_large_answer_that_asks_for_it_does_not_sit_whole_in_the_memory_of_the_worker(self):
+        response, read, peak = self.download(SIZE, streamed=True)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(read, SIZE)
         self.assertLess(peak, BUDGET, f"the worker held {peak} bytes of an answer of {SIZE}: it gathers the answer before it sends it")
 
-    def test_a_small_answer_arrives_whole_with_the_status_and_the_type_the_app_gave(self):
-        response, read, _peak = self.download(3 * PIECE + 5)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
-        self.assertEqual(read, 3 * PIECE + 5)
+    def test_the_header_that_asks_for_a_stream_is_not_sent_to_the_client(self):
+        response, _read, _peak = self.download(3 * PIECE, streamed=True)
+        self.assertNotIn(STREAM_HEADER, response.headers)
 
-    def test_an_empty_answer_arrives_empty(self):
-        response, read, _peak = self.download(0)
-        self.assertEqual(response.status_code, 200)
-        self.assertEqual(read, 0)
+    def test_an_answer_that_does_not_ask_arrives_whole_with_the_status_and_the_type_the_app_gave(self):
+        for size in (0, 5, 3 * PIECE + 5):
+            with self.subTest(size=size):
+                response, read, _peak = self.download(size, streamed=False)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
+                self.assertEqual(read, size)
+
+    def test_a_small_answer_that_asks_for_a_stream_arrives_whole_with_the_status_and_the_type_the_app_gave(self):
+        for size in (0, 5, 3 * PIECE + 5):
+            with self.subTest(size=size):
+                response, read, _peak = self.download(size, streamed=True)
+                self.assertEqual(response.status_code, 200)
+                self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
+                self.assertEqual(read, size)
+
+    def test_a_route_that_fails_before_its_first_piece_is_answered_with_its_error_whether_or_not_it_asks_for_a_stream(self):
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed):
+                response, _read, _peak = self.download(PIECE, streamed=streamed, fail=True)
+                self.assertEqual(response.status_code, 500)

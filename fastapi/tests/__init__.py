@@ -4,3 +4,4 @@ from . import test_db_param
 from . import test_asgi_middleware
 from . import test_stream
 from . import test_streamed_answer
+from . import test_stream_failure

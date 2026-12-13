@@ -16,6 +16,11 @@ from .pools import fastapi_app_pool
 STREAM_HEADER = "X-Fastapi-Stream"
 
 
+def _close(iterator):
+    """Close an iterator that has a `close` (a generator has)."""
+    getattr(iterator, "close", lambda: None)()
+
+
 class _StreamedAnswer:
     """The body of an answer that is sent piece by piece, after `dispatch` has returned.
 
@@ -42,7 +47,7 @@ class _StreamedAnswer:
     def close(self):
         rest, self._rest = self._rest, iter(())
         try:
-            getattr(rest, "close", lambda: None)()
+            _close(rest)
         finally:
             self._lease.close()
 
@@ -73,21 +78,26 @@ class FastApiDispatcher(Dispatcher):
             uid = request.env["fastapi.endpoint"].sudo().get_uid(path)
             with self._manage_odoo_env(uid):
                 pieces = iter(app(environ, self._make_response))
+                # what the iterator holds is let go before the app goes back to the pool, on
+                # every way out of here that does not hand the answer to the server
+                lease.callback(_close, pieces)
                 # the handler of the route has run once the first piece is here, and the
                 # status and the headers are known
                 first = next(pieces, None)
-                if self.inner_exception is None and self._is_streamed():
-                    return self._stream_response(first, pieces, lease)
-                data = BytesIO()
-                if first is not None:
-                    data.write(first)
-                for r in pieces:
-                    data.write(r)
-                if self.inner_exception:
-                    raise self.inner_exception
-                return self.request.make_response(
-                    data.getvalue(), headers=self.headers, status=self.status
-                )
+                if self.inner_exception is not None or not self._is_streamed():
+                    data = BytesIO()
+                    if first is not None:
+                        data.write(first)
+                    for r in pieces:
+                        data.write(r)
+                    if self.inner_exception:
+                        raise self.inner_exception
+                    return self.request.make_response(
+                        data.getvalue(), headers=self.headers, status=self.status
+                    )
+            # the environment has flushed its writes: if that had failed, the lease would have
+            # been let go with this block. Only now does the body take what the lease holds.
+            return self._stream_response(first, pieces, lease)
 
     def _is_streamed(self):
         return any(name.lower() == STREAM_HEADER.lower() for name, _ in self.headers)
@@ -97,15 +107,21 @@ class FastApiDispatcher(Dispatcher):
         method has returned (the app of the pool, the iterator) goes with the body, and is
         let go when the last piece is sent or the server closes the answer. Odoo commits and
         closes the cursor of the request when `dispatch` returns: the pieces that are still
-        to come cannot use the ORM."""
+        to come cannot use the ORM.
+
+        Until the server has the answer, the transaction of the request can still fail (the
+        commit, a retry of the request): the rollback closes the answer then, because nobody
+        else will. A commit that succeeds drops that hook."""
         headers = [
             (name, value)
             for name, value in self.headers
             if name.lower() != STREAM_HEADER.lower()
         ]
         held = ExitStack()
+        answer = _StreamedAnswer(first, pieces, held)
+        self.request.env.cr.postrollback.add(answer.close)
         response = self.request.make_response(
-            _StreamedAnswer(first, pieces, held), headers=headers, status=self.status
+            answer, headers=headers, status=self.status
         )
         held.push(lease.pop_all())
         return response

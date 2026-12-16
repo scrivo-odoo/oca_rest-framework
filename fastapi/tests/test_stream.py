@@ -74,6 +74,13 @@ class TestTheAnswerIsStreamed(HttpCase):
                 self.assertEqual(response.headers["Content-Type"], "application/octet-stream")
                 self.assertEqual(read, size)
 
+    def test_a_size_above_the_ceiling_of_the_demo_is_refused_before_any_piece(self):
+        for streamed in (False, True):
+            with self.subTest(streamed=streamed):
+                response, read, _peak = self.download(SIZE + 1, streamed=streamed)
+                self.assertEqual(response.status_code, 422)
+                self.assertLess(read, SIZE)
+
     def test_a_route_that_fails_before_its_first_piece_is_answered_with_its_error_whether_or_not_it_asks_for_a_stream(self):
         for streamed in (False, True):
             with self.subTest(streamed=streamed):

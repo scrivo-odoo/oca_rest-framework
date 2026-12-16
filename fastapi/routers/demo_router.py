@@ -150,12 +150,16 @@ class FakeConcurrentUpdateError(SerializationFailure):
 #: moment the transaction of the last request that failed was rolled back.
 STREAM_STATE = {"opened": 0, "closed": 0, "pool_at_rollback": {}}
 _STREAM_RETRY = {"failed": False}
+#: The most bytes the stream demo answers with. Without the header the dispatcher
+#: gathers the answer whole, so a route with no ceiling lets a caller choose how much
+#: the worker allocates.
+STREAM_DEMO_MAX_SIZE = 64 * 1024 * 1024
 
 
 @router.get("/demo/stream")
 async def stream(
     env: Annotated[Environment, Depends(odoo_env)],
-    size: Annotated[int, Query(ge=0)],
+    size: Annotated[int, Query(ge=0, le=STREAM_DEMO_MAX_SIZE)],
     chunk: Annotated[int, Query(gt=0)] = 65536,
     streamed: bool = False,
     fail: bool = False,

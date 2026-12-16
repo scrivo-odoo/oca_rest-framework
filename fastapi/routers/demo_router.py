@@ -146,8 +146,10 @@ class FakeConcurrentUpdateError(SerializationFailure):
         return errorcodes.SERIALIZATION_FAILURE
 
 
-#: What the stream demo tells about what its answer holds: how many iterators of pieces were started and how many were closed, and how many apps stood in the pool, by path, at the
-#: moment the transaction of the last request that failed was rolled back.
+#: What the stream demo tells about what its answer holds: how many iterators of
+#: pieces were started and how many were closed, and how many apps stood in the pool,
+#: by path, at the moment the transaction of the last request that failed was rolled
+#: back.
 STREAM_STATE = {"opened": 0, "closed": 0, "pool_at_rollback": {}}
 _STREAM_RETRY = {"failed": False}
 #: The most bytes the stream demo answers with. Without the header the dispatcher
@@ -170,10 +172,10 @@ async def stream(
     With `streamed` the answer asks the dispatcher to send it piece by piece instead of
     gathering it first. With `fail` the route raises before it has sent a piece.
     With `fail_at` the transaction of the request fails after the route has made its
-    answer: `flush` when the writes of the route are flushed (a unique code of a country
-    taken twice), `commit` when the hooks before the commit run (the same, at the commit),
-    `retry` when the hooks before the commit raise a failure of concurrency once, so that
-    Odoo runs the request again.
+    answer: `flush` when the writes of the route are flushed (a unique code of a
+    country taken twice), `commit` when the hooks before the commit run (the same, at
+    the commit), `retry` when the hooks before the commit raise a failure of
+    concurrency once, so that Odoo runs the request again.
 
     This method is used in the test suite to check that an answer made of many
     pieces reaches the client piece by piece and is not gathered first, and that what
@@ -181,11 +183,14 @@ async def stream(
     """
 
     def watch_the_pool():
-        """Note the apps that stand in the pool when the transaction is rolled back, after the hooks that were added before this one."""
+        """Note the apps that stand in the pool when the transaction is rolled back,
+        after the hooks that were added before this one."""
 
         def note():
             queues = fastapi_app_pool._queue_by_db_by_root_path[env.cr.dbname]
-            STREAM_STATE["pool_at_rollback"] = {path: pool.qsize() for path, pool in queues.items()}
+            STREAM_STATE["pool_at_rollback"] = {
+                path: pool.qsize() for path, pool in queues.items()
+            }
 
         env.cr.postrollback.add(note)
 
@@ -202,7 +207,9 @@ async def stream(
         first_id, second_id = first.id, second.id
 
         def break_the_commit():
-            watch_the_pool()  # added at the commit: it runs after the hooks that the dispatcher added when it made the answer
+            # added at the commit: it runs after the hooks that the dispatcher added
+            # when it made the answer
+            watch_the_pool()
             if fail_at == "retry":
                 if _STREAM_RETRY["failed"]:
                     _STREAM_RETRY["failed"] = False
@@ -210,7 +217,8 @@ async def stream(
                 _STREAM_RETRY["failed"] = True
                 raise FakeConcurrentUpdateError("fake error")
             env.cr.execute(
-                "UPDATE res_country SET code = (SELECT code FROM res_country WHERE id = %s) WHERE id = %s",
+                "UPDATE res_country SET code = "
+                "(SELECT code FROM res_country WHERE id = %s) WHERE id = %s",
                 [second_id, first_id],
             )
 

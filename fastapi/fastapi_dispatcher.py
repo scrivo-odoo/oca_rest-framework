@@ -11,8 +11,9 @@ from .context import odoo_env_ctx
 from .error_handlers import convert_exception_to_status_body
 from .pools import fastapi_app_pool
 
-
-#: A route whose answer is to be sent piece by piece, and not gathered first, puts this header (any value) on its response. The dispatcher takes the header off before the answer goes out.
+#: A route whose answer is to be sent piece by piece, and not gathered first, puts this
+#: header (any value) on its response. The dispatcher takes the header off before the
+#: answer goes out.
 STREAM_HEADER = "X-Fastapi-Stream"
 
 
@@ -24,7 +25,9 @@ def _close(iterator):
 class _StreamedAnswer:
     """The body of an answer that is sent piece by piece, after `dispatch` has returned.
 
-    It holds what the pieces still need until the last one is sent or the server closes the answer (the client went away): the iterator of the app and the lease of the app from the pool.
+    It holds what the pieces still need until the last one is sent or the server closes
+    the answer (the client went away): the iterator of the app and the lease of the app
+    from the pool.
     """
 
     def __init__(self, first, rest, lease):
@@ -78,8 +81,9 @@ class FastApiDispatcher(Dispatcher):
             uid = request.env["fastapi.endpoint"].sudo().get_uid(path)
             with self._manage_odoo_env(uid):
                 pieces = iter(app(environ, self._make_response))
-                # what the iterator holds is let go before the app goes back to the pool, on
-                # every way out of here that does not hand the answer to the server
+                # what the iterator holds is let go before the app goes back to the
+                # pool, on every way out of here that does not hand the answer to the
+                # server
                 lease.callback(_close, pieces)
                 # the handler of the route has run once the first piece is here, and the
                 # status and the headers are known
@@ -95,23 +99,24 @@ class FastApiDispatcher(Dispatcher):
                     return self.request.make_response(
                         data.getvalue(), headers=self.headers, status=self.status
                     )
-            # the environment has flushed its writes: if that had failed, the lease would have
-            # been let go with this block. Only now does the body take what the lease holds.
+            # the environment has flushed its writes: if that had failed, the lease
+            # would have been let go with this block. Only now does the body take what
+            # the lease holds.
             return self._stream_response(first, pieces, lease)
 
     def _is_streamed(self):
         return any(name.lower() == STREAM_HEADER.lower() for name, _ in self.headers)
 
     def _stream_response(self, first, pieces, lease):
-        """Answer with the pieces as the app makes them. What the pieces need after this
-        method has returned (the app of the pool, the iterator) goes with the body, and is
-        let go when the last piece is sent or the server closes the answer. Odoo commits and
-        closes the cursor of the request when `dispatch` returns: the pieces that are still
-        to come cannot use the ORM.
+        """Answer with the pieces as the app makes them. What the pieces need after
+        this method has returned (the app of the pool, the iterator) goes with the
+        body, and is let go when the last piece is sent or the server closes the
+        answer. Odoo commits and closes the cursor of the request when `dispatch`
+        returns: the pieces that are still to come cannot use the ORM.
 
-        Until the server has the answer, the transaction of the request can still fail (the
-        commit, a retry of the request): the rollback closes the answer then, because nobody
-        else will. A commit that succeeds drops that hook."""
+        Until the server has the answer, the transaction of the request can still
+        fail (the commit, a retry of the request): the rollback closes the answer
+        then, because nobody else will. A commit that succeeds drops that hook."""
         headers = [
             (name, value)
             for name, value in self.headers

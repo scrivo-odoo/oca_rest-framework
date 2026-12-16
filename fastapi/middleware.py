@@ -84,10 +84,10 @@ class ASGIResponder(a2wsgi.asgi.ASGIResponder):
     def __call__(
         self, environ: Environ, start_response: StartResponse
     ) -> Iterable[bytes]:
-        """`a2wsgi`'s call, with the app told to stop when the caller stops reading: a
-        caller that closes the iterator before the app is done (the client went away in the
-        middle of an answer) would leave the app waiting for the next turn of a loop that
-        never comes."""
+        """`a2wsgi`'s call, with the app told to stop when the caller stops reading:
+        a caller that closes the iterator before the app is done (the client went
+        away in the middle of an answer) would leave the app waiting for the next
+        turn of a loop that never comes."""
         self.asgi_task = None
         try:
             yield from super().__call__(environ, start_response)

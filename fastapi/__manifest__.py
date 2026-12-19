@@ -24,7 +24,7 @@
             "fastapi",
             "python-multipart",
             "ujson",
-            "a2wsgi>=1.10.6",
+            "a2wsgi>=1.10.8,<2",
             "parse-accept-language",
             "fastapi-openapi-overrides",
         ]

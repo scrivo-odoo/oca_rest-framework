@@ -1230,6 +1230,46 @@ registered exception handler of the fastapi app in the
 longer possible to define a custom exception handler in your fastapi app. If you
 add a custom exception handler in your app, it will be ignored.
 
+### Sending a large answer piece by piece
+
+By default the dispatcher gathers the whole answer of the app in memory and hands it
+to odoo once the app is done, so a large file held by a route costs the worker the
+size of the file, and a copy of it. A route that sends a large answer can ask for the
+answer to be sent piece by piece: it puts the header
+**'X-Fastapi-Stream'** (the constant `STREAM_HEADER` of
+**'odoo.addons.fastapi.fastapi_dispatcher'**, any value) on its response. The
+dispatcher takes the header off and sends the pieces as the app makes them, so the
+worker holds about a piece, not the whole answer.
+
+```python
+from fastapi.responses import StreamingResponse
+
+from odoo.addons.fastapi.fastapi_dispatcher import STREAM_HEADER
+
+
+@router.get("/files/{name}")
+async def get_file(name: str) -> StreamingResponse:
+    return StreamingResponse(
+        pieces_of(name),
+        media_type="application/octet-stream",
+        headers={STREAM_HEADER: "1"},
+    )
+```
+
+What changes for a route that asks:
+
+- odoo commits the transaction and closes the cursor of the request when the route
+  handler has run, before the pieces are sent. The code that makes the pieces after
+  the first one must not use the environment (read what it needs before it starts,
+  or read from a file). A route that does not ask is not changed: its answer is
+  gathered as before and its body may use the environment.
+- An error before the first piece is answered as any other error of a route (the
+  transaction is rolled back). An error after the first piece cannot change the status
+  that was sent: the connection is closed and the client sees an answer that is
+  cut.
+- The app of the pool is not given to another request until the last piece is sent
+  or the client goes away.
+
 ### FastAPI addons directory structure
 
 When you develop a new addon to expose an api with fastapi, it's a good

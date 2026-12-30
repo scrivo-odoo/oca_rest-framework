@@ -57,15 +57,14 @@ class TestWhatAStreamedAnswerHoldsWhenTheRequestFails(HttpCase):
         return response, read
 
     def apps(self):
-        """The apps that stand in the pool for the path of the route, as the objects
-        they are."""
-        return list(
-            fastapi_app_pool._queue_by_db_by_root_path[self.env.cr.dbname][PATH].queue
-        )
+        """The apps that stand in the pool for the endpoint of the route, as the
+        objects they are."""
+        pools = fastapi_app_pool._queue_by_db_by_root_path[self.env.cr.dbname]
+        return list(pools[self.demo.root_path].queue)
 
     def warm_up(self):
         """From an empty pool, one request that ends well: the pool holds the one app
-        that was made for the path, and a later request is compared with it."""
+        that was made for the endpoint, and a later request is compared with it."""
         fastapi_app_pool.invalidate(self.env)
         response, read = self.get()
         self.assertEqual((response.status_code, read), (200, SIZE))
@@ -100,7 +99,7 @@ class TestWhatAStreamedAnswerHoldsWhenTheRequestFails(HttpCase):
             response.status_code, 400, "the request fails: the client is told so"
         )
         self.assertEqual(
-            STREAM_STATE["pool_at_rollback"].get(PATH),
+            STREAM_STATE["pool_at_rollback"].get(self.demo.root_path),
             1,
             "the app is in the pool when the transaction is rolled back",
         )
@@ -116,7 +115,7 @@ class TestWhatAStreamedAnswerHoldsWhenTheRequestFails(HttpCase):
             response.status_code, 400, "the request fails: the client is told so"
         )
         self.assertEqual(
-            STREAM_STATE["pool_at_rollback"].get(PATH),
+            STREAM_STATE["pool_at_rollback"].get(self.demo.root_path),
             1,
             "the app is in the pool when the transaction is rolled back",
         )
@@ -132,7 +131,7 @@ class TestWhatAStreamedAnswerHoldsWhenTheRequestFails(HttpCase):
             (response.status_code, read), (200, SIZE), "the second run answers whole"
         )
         self.assertEqual(
-            STREAM_STATE["pool_at_rollback"].get(PATH),
+            STREAM_STATE["pool_at_rollback"].get(self.demo.root_path),
             1,
             "the app of the first run is in the pool when its transaction is "
             "rolled back",

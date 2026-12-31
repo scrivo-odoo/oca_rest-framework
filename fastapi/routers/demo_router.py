@@ -148,8 +148,8 @@ class FakeConcurrentUpdateError(SerializationFailure):
 
 #: What the stream demo tells about what its answer holds: how many iterators of
 #: pieces were started and how many were closed, and how many apps stood in the pool,
-#: by path, at the moment the transaction of the last request that failed was rolled
-#: back.
+#: by root path, at the moment the transaction of the last request that failed was
+#: rolled back.
 STREAM_STATE = {"opened": 0, "closed": 0, "pool_at_rollback": {}}
 _STREAM_RETRY = {"failed": False}
 #: The most bytes the stream demo answers with. Without the header the dispatcher
@@ -189,7 +189,7 @@ async def stream(
         def note():
             queues = fastapi_app_pool._queue_by_db_by_root_path[env.cr.dbname]
             STREAM_STATE["pool_at_rollback"] = {
-                path: pool.qsize() for path, pool in queues.items()
+                root_path: pool.qsize() for root_path, pool in queues.items()
             }
 
         env.cr.postrollback.add(note)
